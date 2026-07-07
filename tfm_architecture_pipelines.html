@@ -1,0 +1,1393 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>How Data Propagates: TabICLv2 · TabPFN-3 · TabFM</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Fraunces:ital,wght@0,300;0,600;1,300&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --bg: #0f0f11;
+  --bg2: #181820;
+  --bg3: #1e1e28;
+  --border: rgba(255,255,255,0.08);
+  --text: #e8e6f0;
+  --muted: #7a7890;
+  --accent: #7c6af5;  /* column stage */
+  --amber: #e8a623;   /* row stage */
+  --teal: #2ec4b6;    /* cell embedding */
+  --coral: #e8604c;   /* ICL */
+  --green: #5ecb8a;   /* decode */
+  --lav: #b8b0d8;      /* cache / optional */
+  --serif: 'Fraunces', Georgia, serif;
+  --sans: 'DM Sans', system-ui, sans-serif;
+  --mono: 'IBM Plex Mono', monospace;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 15px;
+  line-height: 1.65;
+  padding: 0 0 4rem;
+}
+
+.nav {
+  display: flex;
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  background: var(--bg2);
+  position: sticky;
+  top: 0;
+  z-index: 100;
+}
+.nav-btn {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  padding: 14px 22px;
+  background: none;
+  border: none;
+  color: var(--muted);
+  cursor: pointer;
+  white-space: nowrap;
+  border-bottom: 2px solid transparent;
+  transition: color 0.2s, border-color 0.2s;
+}
+.nav-btn.active { color: var(--text); border-bottom-color: var(--accent); }
+.nav-btn:hover { color: var(--text); }
+
+.tab-panel { display: none; padding: 2.5rem 2rem 1rem; max-width: 980px; margin: 0 auto; }
+.tab-panel.active { display: block; }
+
+.section-title { font-family: var(--serif); font-size: 1.6rem; font-weight: 300; margin-bottom: 0.3rem; }
+.section-sub { font-size: 13px; color: var(--muted); margin-bottom: 1.6rem; max-width: 680px; line-height: 1.7; }
+.section-sub strong { color: var(--text); font-weight: 500; }
+
+.legend-row {
+  display: flex; gap: 14px; flex-wrap: wrap;
+  font-family: var(--mono); font-size: 10px; color: var(--muted);
+  margin-bottom: 1.2rem;
+}
+.legend-dot { display:inline-block; width:8px; height:8px; border-radius:2px; margin-right:5px; }
+
+.pipeline-box {
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 1.25rem 1rem 1rem;
+  margin-bottom: 1.1rem;
+}
+
+.pipe-readout {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+  margin-bottom: 0.6rem;
+  min-height: 1.4rem;
+}
+.pipe-readout .k { color: var(--text); }
+.pipe-readout .v { color: var(--amber); }
+
+#pipe-svg-wrap svg { width: 100%; display: block; overflow: visible; }
+.pipe-scroll { overflow-x: auto; overflow-y: hidden; padding-bottom: 4px; }
+.pipe-scroll svg { display: block; }
+.pipe-scroll::-webkit-scrollbar { height: 6px; }
+.pipe-scroll::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); border-radius: 3px; }
+
+.pipe-detail {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.65;
+  min-height: 3.4rem;
+  background: var(--bg3);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-top: 0.9rem;
+}
+.pipe-detail .stage-name { color: var(--text); font-weight: 500; }
+
+.dataviz-box {
+  background: var(--bg3);
+  border-radius: 8px;
+  padding: 10px 6px 6px;
+  margin-top: 0.7rem;
+  border: 1px solid var(--border);
+}
+.dataviz-label {
+  font-family: var(--mono); font-size: 10px; letter-spacing: 0.08em;
+  color: var(--muted); text-transform: uppercase; margin: 0 10px 4px;
+}
+.dataviz-box svg { width: 100%; display: block; overflow: visible; }
+.dataviz-empty { font-family: var(--mono); font-size: 11px; color: var(--muted); padding: 30px 10px; text-align: center; }
+
+.ctrl-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 0.9rem; }
+.btn {
+  font-family: var(--mono); font-size: 11px; font-weight: 500; letter-spacing: 0.06em;
+  padding: 8px 16px; border-radius: 6px; border: 1px solid var(--border);
+  background: var(--bg3); color: var(--text); cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.btn:hover { background: rgba(124,106,245,0.15); border-color: var(--accent); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.primary:hover { background: #8f7ef7; }
+.step-counter { font-family: var(--mono); font-size: 11px; color: var(--muted); margin-left: auto; }
+
+.keydiff {
+  border-left: 2px solid var(--accent);
+  padding: 0.15rem 0 0.15rem 1rem;
+  margin: 1.4rem 0 2.2rem;
+}
+.keydiff-label {
+  display: block;
+  font-family: var(--mono); font-size: 10px; letter-spacing: 0.08em;
+  color: var(--accent); text-transform: uppercase; margin-bottom: 0.35rem;
+}
+.keydiff p { font-size: 13px; color: var(--muted); line-height: 1.7; max-width: 680px; }
+.keydiff p strong { color: var(--text); font-weight: 500; }
+
+.stage-block { cursor: pointer; }
+.stage-block .stage-rect { transition: stroke-width 0.15s, filter 0.15s; }
+.stage-block:hover .stage-rect { filter: brightness(1.15); }
+</style>
+</head>
+<body>
+
+<nav class="nav">
+  <button class="nav-btn active" onclick="showTab('ticl')">TabICLv2</button>
+  <button class="nav-btn" onclick="showTab('tpfn3')">TabPFN-3</button>
+  <button class="nav-btn" onclick="showTab('tabfm')">TabFM</button>
+</nav>
+
+<!-- ═══════════════ TabICLv2 ═══════════════ -->
+<section class="tab-panel active" id="panel-ticl">
+  <h2 class="section-title">TabICLv2</h2>
+  <p class="section-sub">The design that started this architectural family: embed columns with induced set attention, compress each row into a token with CLS attention, then run in-context learning over the compressed row sequence. One pass through the shared skeleton, optimized for latency and prediction-time reuse. Click any stage, or press Play to walk the table through the model.</p>
+
+  <div class="legend-row" id="legend-ticl"></div>
+
+  <div class="pipeline-box">
+    <div class="pipe-readout" id="readout-ticl">Click a stage below, or press Play to step through.</div>
+    <div class="pipe-scroll" id="pipe-svg-wrap-ticl"><svg id="pipe-svg-ticl"></svg></div>
+    <div class="pipe-detail" id="detail-ticl">Click any stage above to see what happens to the data there.</div>
+    <div class="dataviz-box">
+      <div class="dataviz-label">What happens to the data</div>
+      <svg id="dataviz-svg-ticl" viewBox="0 0 900 240"></svg>
+    </div>
+    <div class="ctrl-row">
+      <button class="btn primary" onclick="pipePlay('ticl')" id="play-btn-ticl">▶ Play</button>
+      <button class="btn" onclick="pipeReset('ticl')">↺ Reset</button>
+      <button class="btn" onclick="pipeStep('ticl')">Step →</button>
+      <span class="step-counter" id="counter-ticl"></span>
+    </div>
+  </div>
+
+  <div class="keydiff">
+    <span class="keydiff-label">Where this sits</span>
+    <p><strong>One alternation round, then optimize the compressed-row path.</strong> TabICLv2 is the ancestor of the skeleton TabPFN-3 and TabFM both inherited. Its own bet is efficient: don't add extra rounds before compression; instead, cache the training context's representations so repeated predictions, and later architectures built on the same skeleton, don't have to recompute it.</p>
+  </div>
+</section>
+
+<!-- ═══════════════ TabPFN-3 ═══════════════ -->
+<section class="tab-panel" id="panel-tpfn3">
+  <h2 class="section-title">TabPFN-3</h2>
+  <p class="section-sub">Adapted, by its own architecture figure's caption, "from the TabICLv2 architecture." Same skeleton: one column round, one row round. But nearly all the extra investment comes <strong>after</strong> compression: 24 in-context-learning blocks, test-side attention engineered as multi-query cross-attention over a cache, and a many-class retrieval decoder.</p>
+
+  <div class="legend-row" id="legend-tpfn3"></div>
+
+  <div class="pipeline-box">
+    <div class="pipe-readout" id="readout-tpfn3">Click a stage below, or press Play to step through.</div>
+    <div class="pipe-scroll" id="pipe-svg-wrap-tpfn3"><svg id="pipe-svg-tpfn3"></svg></div>
+    <div class="pipe-detail" id="detail-tpfn3">Click any stage above to see what happens to the data there.</div>
+    <div class="dataviz-box">
+      <div class="dataviz-label">What happens to the data</div>
+      <svg id="dataviz-svg-tpfn3" viewBox="0 0 900 240"></svg>
+    </div>
+    <div class="ctrl-row">
+      <button class="btn primary" onclick="pipePlay('tpfn3')" id="play-btn-tpfn3">▶ Play</button>
+      <button class="btn" onclick="pipeReset('tpfn3')">↺ Reset</button>
+      <button class="btn" onclick="pipeStep('tpfn3')">Step →</button>
+      <span class="step-counter" id="counter-tpfn3"></span>
+    </div>
+  </div>
+
+  <div class="keydiff">
+    <span class="keydiff-label">Where this differs from the shared skeleton</span>
+    <p><strong>Same compression point, much deeper after it.</strong> TabPFN-3 doesn't add extra column/row rounds, it stays at one of each, like TabICLv2. The train/query masking pattern is shared by the whole lineage: training rows provide the context, and query rows read from that context without leaking labels. What TabPFN-3 adds is depth and engineering on top of it: 24 ICL blocks, test-side attention implemented as multi-query cross-attention against cached training-row state, and a retrieval-style many-class decoder.</p>
+  </div>
+</section>
+
+<!-- ═══════════════ TabFM ═══════════════ -->
+<section class="tab-panel" id="panel-tabfm">
+  <h2 class="section-title">TabFM: deeper before compression</h2>
+  <p class="section-sub">Google's synthesis of TabPFN and TabICL: the same inherited skeleton, but the column→row alternation runs <strong>twice</strong> before the row is compressed, its real architectural addition. No caching: the entire training fold is re-processed on every forward pass, optionally repeated E times by the inference-time ensemble wrapper.</p>
+
+  <div class="legend-row" id="legend-tabfm"></div>
+
+  <div class="pipeline-box">
+    <div class="pipe-readout" id="readout-tabfm">Click a stage below, or press Play to step through.</div>
+    <div class="pipe-scroll" id="pipe-svg-wrap-tabfm"><svg id="pipe-svg-tabfm"></svg></div>
+    <div class="pipe-detail" id="detail-tabfm">Click any stage above to see what happens to the data there.</div>
+    <div class="dataviz-box">
+      <div class="dataviz-label">What happens to the data</div>
+      <svg id="dataviz-svg-tabfm" viewBox="0 0 900 240"></svg>
+    </div>
+    <div class="ctrl-row">
+      <button class="btn primary" onclick="pipePlay('tabfm')" id="play-btn-tabfm">▶ Play</button>
+      <button class="btn" onclick="pipeReset('tabfm')">↺ Reset</button>
+      <button class="btn" onclick="pipeStep('tabfm')">Step →</button>
+      <span class="step-counter" id="counter-tabfm"></span>
+    </div>
+  </div>
+
+  <div class="keydiff">
+    <span class="keydiff-label">Where this differs from the shared skeleton</span>
+    <p><strong>Two alternation rounds, zero caching.</strong> After the first row pass, TabFM keeps the full feature grid alive (no compression yet) and runs a second column→row round, letting feature meaning be refined by what the first row pass surfaced. Compression happens only on the second row pass. There is still train/query masking in the forward pass, but no cached fit/predict split: every prediction reprocesses the whole fold, and the optional ensemble multiplies that cost again.</p>
+  </div>
+</section>
+
+<script>
+/* ═══════════════════════════════════════════════ */
+/* SHARED HELPERS                                  */
+/* ═══════════════════════════════════════════════ */
+function svgEl(tag, attrs) {
+  const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k,v] of Object.entries(attrs || {})) el.setAttribute(k, v);
+  return el;
+}
+function txt(x,y,str,size,color,anchor,ff,weight) {
+  const t = svgEl('text',{x,y,'text-anchor':anchor||'middle','dominant-baseline':'middle',
+    'font-family':ff||'IBM Plex Mono','font-size':size,fill:color});
+  if (weight) t.setAttribute('font-weight',weight);
+  t.textContent = str;
+  return t;
+}
+
+/* Stage-type icon drawn inside a wxh box centered at (cx, cyIcon) */
+function drawIcon(kind, cx, cyIcon, s, color) {
+  const g = svgEl('g',{});
+  const half = s/2;
+
+  function dot(x,y,r,c,op) { const c1=svgEl('circle',{cx:x,cy:y,r,fill:c,opacity:op??1}); g.appendChild(c1); }
+  function rect(x,y,w,h,c,op,stroke) {
+    const r = svgEl('rect',{x,y,width:w,height:h,rx:1.5,fill:c,opacity:op??1});
+    if (stroke) r.setAttribute('stroke',stroke);
+    g.appendChild(r);
+  }
+  function line(x1,y1,x2,y2,c,op,w) {
+    g.appendChild(svgEl('line',{x1,y1,x2,y2,stroke:c,'stroke-width':w||0.7,opacity:op??0.5}));
+  }
+
+  if (kind === 'raw') {
+    const cols=4, rows=3, cw=s/cols, ch=s/rows;
+    for (let r=0;r<rows;r++) for (let c=0;c<cols;c++)
+      rect(cx-half+c*cw+1, cyIcon-half+r*ch+1, cw-2, ch-2, 'rgba(160,160,190,0.28)');
+  }
+
+  else if (kind === 'embed') {
+    const cols=4, rows=3, cw=s/cols, ch=s/rows;
+    for (let r=0;r<rows;r++) for (let c=0;c<cols;c++) {
+      const op = 0.35 + ((r*cols+c)%5)*0.11;
+      dot(cx-half+c*cw+cw/2, cyIcon-half+r*ch+ch/2, Math.min(cw,ch)/3.2, color, op);
+    }
+  }
+
+  else if (kind === 'induced') {
+    const topY = cyIcon-half+4, botY = cyIcon+half-4, midY = cyIcon;
+    const topXs = [cx-half+6, cx-half+s*0.35, cx-half+s*0.65, cx+half-6];
+    const botXs = topXs;
+    const indXs = [cx-half+s*0.32, cx+half-s*0.32];
+    topXs.forEach(x => dot(x, topY, 2.4, color, 0.55));
+    botXs.forEach(x => dot(x, botY, 2.4, color, 0.55));
+    indXs.forEach(ix => {
+      // diamond inducing point
+      const d = 5;
+      g.appendChild(svgEl('path',{d:`M${ix} ${midY-d} L${ix+d} ${midY} L${ix} ${midY+d} L${ix-d} ${midY} Z`,
+        fill:color, opacity:0.9}));
+      topXs.forEach(x => line(x, topY+3, ix, midY-d, color, 0.3, 0.6));
+      botXs.forEach(x => line(x, botY-3, ix, midY+d, color, 0.3, 0.6));
+    });
+  }
+
+  else if (kind === 'row_full') {
+    const cols=4, rows=3, cw=s/cols, ch=s*0.72/rows;
+    const gridTop = cyIcon-half+s*0.28;
+    // CLS row on top, kept separate but full grid remains below (not merged)
+    for (let c=0;c<cols;c++) rect(cx-half+c*cw+1, cyIcon-half+1, cw-2, s*0.2-2, color, 0.85);
+    for (let r=0;r<rows;r++) for (let c=0;c<cols;c++)
+      rect(cx-half+c*cw+1, gridTop+r*ch+1, cw-2, ch-2, 'rgba(160,160,190,0.28)');
+    line(cx-half+2, gridTop-2, cx+half-2, gridTop-2, color, 0.4, 0.6);
+  }
+
+  else if (kind === 'row_compress') {
+    // small CLS dots converging into a single vertical bar
+    const clsXs = [cx-half+s*0.2, cx-half+s*0.5, cx-half+s*0.8];
+    const clsY = cyIcon-half+6;
+    clsXs.forEach(x => dot(x, clsY, 3, color, 0.85));
+    const barX = cx - s*0.09, barY = cyIcon-half+s*0.42, barW = s*0.18, barH = s*0.5;
+    clsXs.forEach(x => line(x, clsY+4, cx, barY, color, 0.4, 0.7));
+    rect(barX, barY, barW, barH, color, 0.9);
+  }
+
+  else if (kind === 'icl') {
+    // row of token bars with arcs; optionally a dashed test bar + cache glyph
+    const n = 4, bw = s*0.14, gap = (s - n*bw)/(n-1);
+    const barY = cyIcon+half*0.35, barH = s*0.45;
+    const xs = [];
+    for (let i=0;i<n;i++) xs.push(cx-half + i*(bw+gap));
+    xs.forEach((x,i) => rect(x, barY-barH, bw, barH, i===n-1?'rgba(0,0,0,0)':color, i===n-1?1:0.8, i===n-1?color:null));
+    if (xs.length>1) {
+      // arcs among train bars (all but last)
+      for (let i=0;i<n-2;i++) {
+        const x1=xs[i]+bw/2, x2=xs[i+1]+bw/2;
+        const arcY = barY-barH-6;
+        g.appendChild(svgEl('path',{d:`M${x1} ${barY-barH} Q ${(x1+x2)/2} ${arcY} ${x2} ${barY-barH}`,
+          fill:'none',stroke:color,'stroke-width':0.6,opacity:0.4}));
+      }
+      // arrows from train bars into last (test) bar
+      const testX = xs[n-1]+bw/2;
+      for (let i=0;i<n-1;i++) {
+        line(xs[i]+bw/2, barY-barH*0.4, testX, barY-barH*0.4, color, 0.3, 0.6);
+      }
+    }
+  }
+
+  else if (kind === 'decode') {
+    const barX = cx-half+4, barY = cyIcon-half*0.3, barW = s*0.22, barH = s*0.5;
+    rect(barX, barY, barW, barH, color, 0.85);
+    const ax1 = barX+barW+4, ax2 = cx+2;
+    line(ax1, cyIcon, ax2, cyIcon, color, 0.5, 1);
+    g.appendChild(svgEl('path',{d:`M${ax2} ${cyIcon} L${ax2-5} ${cyIcon-4} L${ax2-5} ${cyIcon+4} Z`,fill:color,opacity:0.6}));
+    const outHs = [0.3, 0.75, 0.5];
+    outHs.forEach((h,i) => {
+      const ow = s*0.12, ox = cx+8+i*(ow+3), oh = s*0.5*h, oy = cyIcon+half*0.3-oh;
+      rect(ox, oy, ow, oh, color, 0.4+h*0.4);
+    });
+  }
+
+  else if (kind === 'ensemble') {
+    // stacked mini grids fanning into a funnel
+    for (let k=0;k<3;k++) {
+      const ox = cx-half + k*6, oy = cyIcon-half + k*4;
+      for (let r=0;r<2;r++) for (let c=0;c<3;c++)
+        rect(ox+c*(s*0.16), oy+r*(s*0.16), s*0.14, s*0.14, color, 0.25+k*0.1);
+    }
+    const fx = cx+half-6, fy = cyIcon;
+    dot(fx, fy, 3, color, 0.9);
+    line(cx-half+8, cyIcon-half+6, fx-3, fy, color, 0.3, 0.6);
+    line(cx-half+8, cyIcon+half-6, fx-3, fy, color, 0.3, 0.6);
+  }
+}
+
+/* ═══════════════════════════════════════════════ */
+/* PIPELINE SPECS                                  */
+/* ═══════════════════════════════════════════════ */
+const PIPELINES = {
+  ticl: {
+    legend: [
+      {c:'var(--teal)', l:'Cell embedding'},
+      {c:'var(--accent)', l:'Column stage'},
+      {c:'var(--amber)', l:'Row stage'},
+      {c:'var(--coral)', l:'In-context learning'},
+      {c:'var(--green)', l:'Decode'},
+    ],
+    stages: [
+      { id:'raw', label:'Raw Table', sub:'N rows × C features', shape:'(N, C)', cost:'—', color:'rgba(160,160,190,0.7)', icon:'raw',
+        detail:'The context is the full table — training rows with labels, plus the query rows to predict — assembled as one input sequence.' },
+      { id:'cell', label:'Cell Embedding', sub:'feature grouping + linear', shape:'(N, C, d)', cost:'O(N·C·d)', color:'var(--teal)', icon:'embed',
+        detail:'Each value in the table is translated into a vector — a list of d numbers that is the model\'s working representation of that value. A single scalar carries almost no capacity; a d-dimensional vector gives attention room to encode the value plus everything the later stages learn about its column and its neighbors. Adjacent columns are grouped so each vector starts with a bit of local context too.' },
+      { id:'col', label:'Column Stage', sub:'induced set attention', shape:'(N, C, d)', cost:'O(C·N·K·d)', color:'var(--accent)', icon:'induced', badge:'1 round',
+        detail:'Each value needs to understand its own column — is 34 a high age or a low one? Letting all N rows compare against each other directly would cost N². Instead, the model keeps K learned "summary slots" (the inducing points - think of K as a small number like 16): every value in a column writes into the slots, the slots form a digest of the column\'s distribution, and each value reads that digest back. Cost grows only linearly with the number of rows.' },
+      { id:'row', label:'Row Stage', sub:'CLS attention → compress', shape:'(N, c·d)', cost:'O(N·C²·d)', color:'var(--amber)', icon:'row_compress', badge:'compress',
+        detail:'A few blank "summary tokens" (CLS tokens) are added to each row. They attend across all the row\'s feature vectors, soaking up what matters, and then only these summaries are kept, flattened into one compact vector that now stands in for the entire row.' },
+      { id:'icl', label:'ICL', sub:'attention over row tokens', shape:'(N, c·d)', cost:'O(N²·c·d)', color:'var(--coral)', icon:'icl', badge:'cached', cached:true,
+        detail:'Attention runs over the compressed row-token sequence. Training-row keys/values are computed once and cached. New test batches reuse that cache rather than reprocessing the training context.' },
+      { id:'dec', label:'Decode', sub:'read test-row tokens', shape:'(T, K)', cost:'—', color:'var(--green)', icon:'decode',
+        detail:'The query row\'s final vector goes through one last learned layer that converts it into the actual answer: a score for each possible class, turned into percentages via softmax, or a single predicted number for regression.' },
+    ],
+  },
+
+  tpfn3: {
+    legend: [
+      {c:'var(--teal)', l:'Cell embedding'},
+      {c:'var(--accent)', l:'Column stage ×3'},
+      {c:'var(--amber)', l:'Row stage ×3'},
+      {c:'var(--coral)', l:'ICL ×24'},
+      {c:'var(--green)', l:'Many-class decode'},
+    ],
+    stages: [
+      { id:'raw', label:'Raw Table', sub:'+ NaN/Inf mask', shape:'(N, C)', cost:'—', color:'rgba(160,160,190,0.7)', icon:'raw',
+        detail:'Alongside numeric values, a binary NaN/Inf indicator mask travels through the whole pipeline. Missingness is a first-class signal, not silently imputed away.' },
+      { id:'cell', label:'Feature Grouping & Cell Embedding', sub:'circular shifts (0,1,3) · impute+standardize', shape:'(N, C, d)', cost:'O(N·C·d)', color:'var(--teal)', icon:'embed',
+        detail:'Values are mean-imputed, standardized, and embedded as vectors. The (0,1,3) circular-shift feature grouping is the lineage\'s shared trick inherited from TabICLv2 and also used by TabFM. TabPFN-3\'s own additions here: NaN/Inf indicator variables carried alongside the values, and trainable orthogonal label embeddings added on rows with known labels.' },
+      { id:'col', label:'Feature Embedding (col-wise)', sub:'induced attention', shape:'(N, C, d)', cost:'O(C·N·K·d)', color:'var(--accent)', icon:'induced', badge:'×3 blocks',
+        detail:'Three stacked blocks, each using the same trick as TabICLv2\'s column stage: K learned "summary slots" (inducing points) that a column\'s values write into and read back from, so every value learns its column\'s distribution without any N×N comparison. Applied per column in parallel, or chunked to bound memory.' },
+      { id:'row', label:'Feature Aggregation (row-wise)', sub:'4 CLS → flatten to 4d', shape:'(N, 4d)', cost:'O(N·C²·d)', color:'var(--amber)', icon:'row_compress', badge:'×3, compress',
+        detail:'Three row-wise attention blocks build each row\'s representation; 4 CLS tokens per row are flattened into a single 4d-dimensional row token, with the label embedding added again.' },
+      { id:'icl', label:'In-Context Learning', sub:'24 blocks · MQA test attention · cached', shape:'(N, 4d)', cost:'O(N²·c·d)', color:'var(--coral)', icon:'icl', badge:'×24, cached', cached:true,
+        detail:'Training rows provide the context, and query rows read from that context without leaking labels. That masking is shared, not special. TabPFN-3\'s twist is depth and engineering: 24 blocks (vs. shallow stacks elsewhere), with test-side attention implemented as multi-query cross-attention against training-row representations that are computed once and cached at fit time.' },
+      { id:'dec', label:'Many-Class Decoder', sub:'attention-weighted label average', shape:'(T, |Y|)', cost:'—', color:'var(--green)', icon:'decode', viz:'decode_manyclass',
+        detail:'Class probabilities come from an attention-weighted average over one-hot-encoded training labels; a retrieval-flavored decoder that natively supports any number of classes.' },
+    ],
+  },
+
+  tabfm: {
+    legend: [
+      {c:'var(--teal)', l:'Cell embedding'},
+      {c:'var(--accent)', l:'Column stage'},
+      {c:'var(--amber)', l:'Row stage'},
+      {c:'var(--coral)', l:'ICL'},
+      {c:'var(--green)', l:'Head'},
+      {c:'var(--lav)', l:'Optional ensemble'},
+    ],
+    stages: [
+      { id:'raw', label:'Raw Table', sub:'N rows × C features', shape:'(N, C)', cost:'—', color:'rgba(160,160,190,0.7)', icon:'raw',
+        detail:'The context is the full table; training rows with labels, plus the query rows to predict.' },
+      { id:'cell', label:'Cell Embedding', sub:'Fourier feats · num/cat pathways · cyclic (0,1,3)', shape:'(N, C, d)', cost:'O(N·C·d)', color:'var(--teal)', icon:'embed', fourier:true,
+        detail:'Cells are embedded with Fourier-style features, using separate pathways for numeric and categorical values, grouped via the same 0/1/3 circular-shift trick as TabPFN-3.' },
+      { id:'col1', label:'Column Stage', sub:'col_embedder — induced attention', shape:'(N, C, d)', cost:'O(C·N·K·d)', color:'var(--accent)', icon:'induced', badge:'round 1',
+        detail:'First column pass: each column\'s values write into a few learned "summary slots" (inducing points) and read a digest back, a cheap way for every value to learn where it sits in its column\'s distribution, without comparing all N rows pairwise.' },
+      { id:'row1', label:'Row Stage (full)', sub:'row_interactor — CLS prepended, full grid kept', shape:'(N, C, d)', cost:'O(N·C²·d)', color:'var(--amber)', icon:'row_full', badge:'no compression yet',
+        detail:'CLS tokens are prepended and attention runs across features, but the full feature grid is returned (output_full=True), nothing is compressed yet.' },
+      { id:'col2', label:'Column Stage 2', sub:'col_embedder_2 — re-contextualize', shape:'(N, C, d)', cost:'O(C·N·K·d)', color:'var(--accent)', icon:'induced', badge:'round 2',
+        detail:'Features are re-embedded, now conditioned on the cross-feature structure the first row pass surfaced. This second round is TabFM\'s one real architectural addition over the shared skeleton.' },
+      { id:'row2', label:'Row Stage 2 (compress)', sub:'row_interactor_2 — keep CLS outputs only', shape:'(N, c·d)', cost:'O(N·C²·d)', color:'var(--amber)', icon:'row_compress', badge:'compress',
+        detail:'This time only the CLS token outputs are kept and flattened (output_full=False), producing one dense token per row.' },
+      { id:'icl', label:'ICL', sub:'icl_predictor — whole fold, every pass', shape:'(N, c·d)', cost:'O(N²·c·d)', color:'var(--coral)', icon:'icl', badge:'no caching', cached:false,
+        detail:'Attention runs over row tokens, but the entire training fold is re-processed as part of every forward pass, there is no train/test caching, so nothing is amortized across predictions.' },
+      { id:'dec', label:'Classifier / Regressor Head', sub:'single forward pass', shape:'(T, K)', cost:'—', color:'var(--green)', icon:'decode',
+        detail:'The query row\'s final vector passes through one last learned layer that turns it into the answer: a score per class, softmaxed into percentages, or a single predicted number for regression. That completes one forward pass.' },
+      { id:'ens', label:'Ensemble Wrapper', sub:'E views · crosses+SVD · NNLS · calibration', shape:'E×', cost:'optional', color:'var(--lav)', icon:'ensemble', badge:'optional', dashed:true,
+        detail:'Optionally, E transformed views of the table each run through the entire pipeline above; an NNLS solver weights them and a calibration layer adjusts the final probabilities. Running the whole model E×(1 + k out-of-fold splits) times.' },
+    ],
+  },
+};
+
+/* ═══════════════════════════════════════════════ */
+/* DATA-PREVIEW ILLUSTRATIONS                      */
+/* One running example table travels through every  */
+/* stage, so the pipeline feels like one continuous  */
+/* story rather than an abstract diagram.            */
+/* ═══════════════════════════════════════════════ */
+const VDATA = {
+  cols: ['age','income','debt'],
+  rows: [
+    { label:'train₁', vals:['34','52k','low'],  y:'✓', query:false },
+    { label:'train₂', vals:['52','89k','high'], y:'✗', query:false },
+    { label:'train₃', vals:['28','31k','med'],  y:'✓', query:false },
+    { label:'query★', vals:['41','68k','med'],  y:'?', query:true  },
+  ],
+};
+
+function mkRect(x,y,w,h,fill,stroke,rx,dash) {
+  const attrs = { x, y, width:w, height:h, rx: rx||3, fill };
+  if (stroke) { attrs.stroke = stroke; attrs['stroke-width'] = 1; }
+  if (dash) attrs['stroke-dasharray'] = dash;
+  return svgEl('rect', attrs);
+}
+function mkLine(x1,y1,x2,y2,color,op,w,dash) {
+  const attrs = { x1,y1,x2,y2, stroke:color, 'stroke-width':w||0.8, opacity: op??0.5 };
+  if (dash) attrs['stroke-dasharray'] = dash;
+  return svgEl('line', attrs);
+}
+function mkArrow(x1,y1,x2,y2,color,op) {
+  const g = svgEl('g',{});
+  g.appendChild(mkLine(x1,y1,x2,y2,color,op,1));
+  const ang = Math.atan2(y2-y1, x2-x1), ah = 5;
+  g.appendChild(svgEl('path',{
+    d:`M${x2} ${y2} L${x2-ah*Math.cos(ang-0.4)} ${y2-ah*Math.sin(ang-0.4)} L${x2-ah*Math.cos(ang+0.4)} ${y2-ah*Math.sin(ang+0.4)} Z`,
+    fill:color, opacity: op??0.6 }));
+  return g;
+}
+function vizTitleEl(str) { return txt(450, 14, str, 11.5, 'rgba(220,215,240,0.75)', 'middle', 'DM Sans', '500'); }
+function vizCaptionEl(str, color) { return txt(450, 228, str, 10, color||'rgba(160,160,190,0.55)', 'middle'); }
+
+function vizRaw(svg) {
+  svg.appendChild(vizTitleEl('The raw context: training rows + one query row'));
+  const cols = VDATA.cols.concat(['y']);
+  const rowLabelW = 74, cellW = 96, cellH = 32, x0 = 190, y0 = 42;
+  cols.forEach((c,ci) => {
+    svg.appendChild(mkRect(x0+rowLabelW+ci*cellW, y0, cellW-2, cellH-2, 'rgba(255,255,255,0.03)', 'rgba(255,255,255,0.1)'));
+    svg.appendChild(txt(x0+rowLabelW+ci*cellW+cellW/2, y0+cellH/2, c, 10.5, 'rgba(200,200,220,0.6)', 'middle'));
+  });
+  VDATA.rows.forEach((r,ri) => {
+    const ry = y0 + (ri+1)*cellH;
+    svg.appendChild(txt(x0+rowLabelW-8, ry+cellH/2, r.label, 10, r.query?'var(--coral)':'rgba(160,160,190,0.6)', 'end'));
+    r.vals.forEach((v,ci) => {
+      svg.appendChild(mkRect(x0+rowLabelW+ci*cellW, ry, cellW-2, cellH-2,
+        r.query?'rgba(232,96,76,0.06)':'rgba(255,255,255,0.02)',
+        r.query?'rgba(232,96,76,0.35)':'rgba(255,255,255,0.08)'));
+      svg.appendChild(txt(x0+rowLabelW+ci*cellW+cellW/2, ry+cellH/2, v, 10.5, 'rgba(220,220,240,0.85)', 'middle'));
+    });
+    const yx = x0+rowLabelW+VDATA.cols.length*cellW;
+    const yColor = r.query ? 'var(--coral)' : (r.y==='✓' ? 'var(--green)' : 'var(--coral)');
+    svg.appendChild(mkRect(yx, ry, cellW-2, cellH-2, 'rgba(255,255,255,0.02)', yColor));
+    svg.appendChild(txt(yx+cellW/2, ry+cellH/2, r.y, 11, yColor, 'middle'));
+  });
+  svg.appendChild(vizCaptionEl('This same table is the running example through every stage below.'));
+}
+
+function vizEmbed(svg, st, tabKey) {
+  if (st.fourier) { vizEmbedFourier(svg, st, tabKey); return; }
+  svg.appendChild(vizTitleEl('Cell embedding: each value becomes a vector'));
+  const r = VDATA.rows[0];
+  const labels = VDATA.cols.concat(['y']);
+  const vals = r.vals.concat([r.y]);
+  const leftX = 70, cellW = 78, cellH = 30, y0 = 62;
+  labels.forEach((l,i) => {
+    svg.appendChild(mkRect(leftX+i*cellW, y0, cellW-8, cellH, 'rgba(255,255,255,0.02)', 'rgba(255,255,255,0.1)'));
+    svg.appendChild(txt(leftX+i*cellW+(cellW-8)/2, y0+cellH/2, vals[i], 10.5, 'rgba(220,220,240,0.85)', 'middle'));
+    svg.appendChild(txt(leftX+i*cellW+(cellW-8)/2, y0-11, l, 9, 'rgba(160,160,190,0.5)', 'middle'));
+  });
+  const ax1 = leftX+labels.length*cellW+4, ax2 = ax1+56, arrowY = y0+cellH/2;
+  svg.appendChild(mkArrow(ax1, arrowY, ax2, arrowY, st.color, 0.6));
+  svg.appendChild(txt((ax1+ax2)/2, arrowY-12, 'Linear(→d)', 8.5, st.color, 'middle'));
+
+  // token bars: each drawn as 6 stacked component cells that light up
+  const tokX0 = ax2+22, compH = (cellH+12)/6;
+  const tokenCells = [];
+  labels.forEach((l,i) => {
+    const tx = tokX0+i*68;
+    const cells = [];
+    for (let k=0;k<6;k++) {
+      const c = svgEl('rect',{x:tx,y:y0-6+k*compH,width:20,height:compH-1,rx:2,fill:st.color,opacity:0.08});
+      svg.appendChild(c); cells.push(c);
+    }
+    svg.appendChild(txt(tx+10, y0+cellH+24, l, 8.5, 'rgba(160,160,190,0.5)', 'middle'));
+    tokenCells.push({cells, base: (i*29)%50/100});
+  });
+  // travelling dot from source cell to its token
+  const dot = svgEl('circle',{cx:0,cy:0,r:3.5,fill:st.color,opacity:0});
+  svg.appendChild(dot);
+
+  // ── circular-shift grouping strip (the shared (0,1,3) trick) ──
+  // three copies of the feature row: shift 0 (static), shift 1 and shift 3
+  // slide into place with wrap-around; a bracket then shows one group.
+  const feats = ['f₁','f₂','f₃','f₄','f₅'];
+  const gX0 = 250, gCellW = 44, gY0 = 132, gRowH = 18;
+  svg.appendChild(txt(gX0-14, gY0+gRowH*1.5, 'feature grouping', 8.5, 'rgba(160,160,190,0.55)', 'end'));
+  svg.appendChild(txt(gX0-14, gY0+gRowH*1.5+11, 'circular shifts (0,1,3)', 7.5, st.color, 'end'));
+  const shiftRows = [0,1,3].map((shift, ri) => {
+    const cells = feats.map((f,ci) => {
+      const g = svgEl('g',{});
+      const rc = svgEl('rect',{x:gX0+ci*gCellW, y:gY0+ri*gRowH, width:gCellW-3, height:gRowH-3, rx:2,
+        fill:st.color, opacity: ri===0?0.35:0.18});
+      const tl = txt(gX0+ci*gCellW+(gCellW-3)/2, gY0+ri*gRowH+(gRowH-3)/2, f, 8, 'rgba(255,255,255,0.75)', 'middle');
+      g.appendChild(rc); g.appendChild(tl); svg.appendChild(g);
+      return g;
+    });
+    svg.appendChild(txt(gX0+feats.length*gCellW+8, gY0+ri*gRowH+gRowH/2-1, `shift ${shift}`, 7.5, 'rgba(160,160,190,0.45)', 'start'));
+    return {shift, cells};
+  });
+  // group bracket over the first column position (appears after shifting)
+  const bracket = svgEl('rect',{x:gX0-2, y:gY0-3, width:gCellW+1, height:gRowH*3+2, rx:3,
+    fill:'none', stroke:'var(--amber)', 'stroke-width':1.2, opacity:0});
+  svg.appendChild(bracket);
+  const bracketLbl = txt(gX0+gCellW/2, gY0+gRowH*3+10, 'group = (f₁, f₂, f₄)', 7.5, 'var(--amber)', 'middle');
+  bracketLbl.setAttribute('opacity', 0);
+  svg.appendChild(bracketLbl);
+
+  svg.appendChild(vizCaptionEl('Every cell, including the label, becomes its own d-dimensional vector, grouped with two circular-shifted neighbors.'));
+
+  const cycle = 4.4, per = cycle/labels.length;
+  vizAnimate(tabKey, (t) => {
+    const tt = t % cycle;
+    const active = Math.min(labels.length-1, Math.floor(tt/per));
+    const lp = (tt - active*per)/per;
+    // dot flies from cell #active to token #active during first 40% of its slot
+    const sx = leftX+active*cellW+(cellW-8)/2, sy = y0+cellH/2;
+    const ex = tokX0+active*68+10, ey = y0+cellH/2;
+    const fly = Math.min(1, lp/0.4);
+    dot.setAttribute('cx', sx+(ex-sx)*fly);
+    dot.setAttribute('cy', sy+(ey-sy)*fly - Math.sin(fly*Math.PI)*24);
+    dot.setAttribute('opacity', fly>=1?0:0.9);
+    // token components light up during 40%→90% of slot; earlier tokens stay lit
+    tokenCells.forEach((tk, i) => {
+      let level = i<active ? 1 : (i===active ? Math.max(0, Math.min(1, (lp-0.4)/0.5)) : 0);
+      tk.cells.forEach((c,k) => {
+        const on = level*6 > k;
+        c.setAttribute('opacity', on ? 0.3 + ((k*17+i*29)%50)/100 : 0.08);
+      });
+    });
+    // circular-shift strip: rows slide to their shift over the first 55% of
+    // the cycle (with wrap: a cell exiting left re-enters on the right),
+    // then the group bracket fades in.
+    const gp = Math.min(1, (tt/cycle)/0.55);
+    const geo = gp*gp*(3-2*gp);
+    shiftRows.forEach(({shift, cells}) => {
+      cells.forEach((g, ci) => {
+        // shifting left by `shift` cells, wrapping modulo feats.length
+        const raw = -shift*geo;                     // continuous shift in cells
+        let pos = ((ci + raw) % feats.length + feats.length) % feats.length;
+        g.setAttribute('transform', `translate(${(pos-ci)*gCellW},0)`);
+      });
+    });
+    const bp = Math.max(0, Math.min(1, (tt/cycle - 0.6)/0.2));
+    bracket.setAttribute('opacity', bp*0.85);
+    bracketLbl.setAttribute('opacity', bp*0.85);
+  });
+}
+
+function vizEmbedFourier(svg, st, tabKey) {
+  svg.appendChild(vizTitleEl('TabFM cell embedding: the value is read against waves of several frequencies'));
+  // source value
+  const vx = 90, vy = 96;
+  svg.appendChild(mkRect(vx-26, vy-15, 52, 30, 'rgba(255,255,255,0.03)', 'rgba(255,255,255,0.15)'));
+  svg.appendChild(txt(vx, vy, '34', 12, 'rgba(220,220,240,0.9)', 'middle'));
+  svg.appendChild(txt(vx, vy-26, 'age', 9, 'rgba(160,160,190,0.55)', 'middle'));
+  svg.appendChild(txt(vx, vy+28, '(numeric path)', 7.5, 'rgba(160,160,190,0.4)', 'middle'));
+
+  // three sinusoids of different frequencies; the value's x-position samples each
+  const waveX0 = 170, waveW = 320, waveYs = [58, 100, 142], freqs = [1, 2, 4], amp = 14;
+  const samples = [];
+  const valueFrac = 0.34; // where "34" lands on the waves (illustrative)
+  freqs.forEach((f, i) => {
+    let d = `M ${waveX0} ${waveYs[i]}`;
+    for (let px=0; px<=waveW; px+=4) d += ` L ${waveX0+px} ${waveYs[i] - Math.sin((px/waveW)*Math.PI*2*f)*amp}`;
+    svg.appendChild(svgEl('path',{d, fill:'none', stroke:st.color, 'stroke-width':1.1, opacity:0.4}));
+    svg.appendChild(txt(waveX0-10, waveYs[i], `sin(${f}·x)`, 8, 'rgba(160,160,190,0.5)', 'end'));
+    const sxp = waveX0+valueFrac*waveW;
+    const syp = waveYs[i] - Math.sin(valueFrac*Math.PI*2*f)*amp;
+    const marker = svgEl('circle',{cx:sxp, cy:syp, r:4, fill:st.color, opacity:0});
+    svg.appendChild(marker);
+    samples.push({marker, sx: sxp, sy: syp, val: Math.sin(valueFrac*Math.PI*2*f)});
+  });
+  // dashed vertical line marking where the value samples all waves
+  const sampleLine = mkLine(waveX0+valueFrac*waveW, 40, waveX0+valueFrac*waveW, 158, 'rgba(232,166,35,0.0)', 1, 1, '3 3');
+  svg.appendChild(sampleLine);
+  svg.appendChild(txt(waveX0+valueFrac*waveW, 34, 'x = 34 (normalized)', 8, 'var(--amber)', 'middle'));
+
+  // resulting vector: one component per wave reading (+ more implied)
+  const vecX = 620, vecY0 = 52, compH = 16;
+  const compCells = samples.map((s, i) => {
+    const c = svgEl('rect',{x:vecX, y:vecY0+i*(compH+4), width:46, height:compH, rx:2, fill:st.color, opacity:0.08});
+    svg.appendChild(c);
+    const label = txt(vecX+54, vecY0+i*(compH+4)+compH/2, '', 8, 'rgba(220,220,240,0)', 'start');
+    svg.appendChild(label);
+    return {c, label, val: s.val};
+  });
+  svg.appendChild(txt(vecX+23, vecY0+3*(compH+4)+10, '… more frequencies → d numbers', 7.5, 'rgba(160,160,190,0.45)', 'middle'));
+  svg.appendChild(txt(vecX+23, vecY0-14, 'cell vector', 8.5, 'rgba(160,160,190,0.55)', 'middle'));
+
+  svg.appendChild(vizCaptionEl('One value → many wave readings. Categories use a separate pathway; neighbors are folded in via the shared (0,1,3) grouping.', st.color));
+
+  const cycle = 3.6;
+  vizAnimate(tabKey, (t) => {
+    const p = (t % cycle) / cycle;
+    // phase 1: sampling line + markers appear (0 → 0.4)
+    const p1 = Math.min(1, p/0.4);
+    sampleLine.setAttribute('stroke', `rgba(232,166,35,${0.5*p1})`);
+    samples.forEach((s,i) => s.marker.setAttribute('opacity', Math.min(1, Math.max(0, p1*3 - i*0.5))*0.9));
+    // phase 2: readings fly into vector components (0.4 → 0.8)
+    const p2 = Math.max(0, Math.min(1, (p-0.4)/0.4));
+    compCells.forEach(({c, label, val}, i) => {
+      const on = Math.max(0, Math.min(1, p2*3 - i*0.6));
+      c.setAttribute('opacity', 0.08 + on*(0.25+Math.abs(val)*0.45));
+      label.textContent = on > 0.4 ? val.toFixed(2) : '';
+      label.setAttribute('fill', `rgba(220,220,240,${on*0.75})`);
+    });
+  });
+}
+
+function vizInduced(svg, st) {
+  svg.appendChild(vizTitleEl('Column stage: induced set attention'));
+  const ys = [66, 102, 138, 174];
+  VDATA.rows.forEach((r,i) => {
+    svg.appendChild(svgEl('circle',{cx:150,cy:ys[i],r:5,fill:st.color,opacity:0.75}));
+    svg.appendChild(txt(112, ys[i], r.label, 9, 'rgba(160,160,190,0.55)', 'end'));
+  });
+  const indYs = [98, 146];
+  indYs.forEach(iy => {
+    svg.appendChild(svgEl('path',{d:`M390 ${iy-7} L397 ${iy} L390 ${iy+7} L383 ${iy} Z`, fill:st.color, opacity:0.9}));
+    ys.forEach(y => svg.appendChild(mkLine(158, y, 383, iy, st.color, 0.22, 0.7)));
+  });
+  const sumX = 570, sumY = 122;
+  svg.appendChild(svgEl('rect',{x:sumX-14,y:sumY-30,width:28,height:60,rx:4,fill:st.color,opacity:0.55}));
+  indYs.forEach(iy => svg.appendChild(mkLine(400, iy, sumX-16, sumY, st.color, 0.3, 0.7)));
+  svg.appendChild(txt(sumX, sumY+44, 'column summary', 8.5, 'rgba(160,160,190,0.55)', 'middle'));
+  svg.appendChild(txt(150, 36, '"income" cell vectors', 9.5, 'rgba(160,160,190,0.6)', 'middle'));
+  svg.appendChild(txt(150, 48, '(embeddings — not raw values anymore)', 7.5, 'rgba(160,160,190,0.4)', 'middle'));
+  svg.appendChild(txt(390, 36, 'K inducing pts', 9.5, 'rgba(160,160,190,0.6)', 'middle'));
+  svg.appendChild(vizCaptionEl('Each column\'s cell vectors attend to K learned inducing points, and back. Linear in rows, not quadratic.'));
+}
+
+function vizRowFull(svg, st) {
+  svg.appendChild(vizTitleEl('Row stage: CLS attends across features. Grid stays intact'));
+  const labels = ['CLS'].concat(VDATA.cols).concat(['y']);
+  const n = labels.length, cellW = 92, x0 = 450-(n*cellW)/2, y0 = 90;
+  const xs = labels.map((_,i) => x0+i*cellW+cellW/2);
+  labels.forEach((l,i) => {
+    const isCls = i===0;
+    svg.appendChild(svgEl('rect',{x:xs[i]-30,y:y0-16,width:60,height:32,rx:4,fill:isCls?st.color:'rgba(255,255,255,0.03)',
+      stroke: isCls?'none':'rgba(255,255,255,0.1)', opacity: isCls?0.55:1}));
+    svg.appendChild(txt(xs[i], y0, l, 9.5, isCls?'#fff':'rgba(220,220,240,0.8)', 'middle'));
+  });
+  for (let i=1;i<n;i++) {
+    const midY = y0-20-Math.abs(2-i)*3;
+    svg.appendChild(svgEl('path',{d:`M${xs[0]} ${y0-16} Q ${(xs[0]+xs[i])/2} ${midY} ${xs[i]} ${y0-16}`,
+      fill:'none', stroke:st.color, 'stroke-width':0.8, opacity:0.35}));
+  }
+  svg.appendChild(txt(450, 145, 'All tokens remain after this pass, nothing is dropped (output_full = True).', 10, 'rgba(160,160,190,0.6)', 'middle'));
+  svg.appendChild(vizCaptionEl('The second column stage will re-embed these same features next.', st.color));
+}
+
+/* Registers a looping RAF animation for the data-preview panel, tied to the
+   tab's state so it is cancelled whenever the stage changes or resets. */
+function vizAnimate(tabKey, drawFrame) {
+  const state = pipeState[tabKey];
+  if (!state) return;
+  const t0 = performance.now();
+  function tick(now) {
+    drawFrame((now - t0) / 1000); // seconds since start
+    state.vizRaf = requestAnimationFrame(tick);
+  }
+  state.vizRaf = requestAnimationFrame(tick);
+}
+
+function vizRowCompress(svg, st, tabKey) {
+  svg.appendChild(vizTitleEl('Compression: many feature vectors squeezed into one row vector'));
+  const labels = ['CLS'].concat(VDATA.cols).concat(['y']);
+  const n = labels.length, cellW = 92, x0 = 450-(n*cellW)/2, y0 = 58;
+  const xs = labels.map((_,i) => x0+i*cellW+cellW/2);
+  const outX = 450, outY = 132, outH = 56;
+
+  // static: CLS token + arrow + output slot outline + labels
+  const featEls = [];
+  labels.forEach((l,i) => {
+    const isCls = i===0;
+    const rect = svgEl('rect',{x:xs[i]-28,y:y0-15,width:56,height:30,rx:4,
+      fill:isCls?st.color:'rgba(255,255,255,0.04)', stroke:isCls?'none':'rgba(255,255,255,0.15)',
+      opacity:isCls?0.6:0.9});
+    const label = txt(xs[i], y0, l, 9.5, isCls?'#fff':'rgba(220,220,240,0.75)', 'middle');
+    svg.appendChild(rect); svg.appendChild(label);
+    if (!isCls) featEls.push({rect, label, x: xs[i]});
+  });
+  svg.appendChild(txt(xs[0], y0-26, 'summary token', 8.5, st.color, 'middle'));
+
+  const outRect = svgEl('rect',{x:outX-15,y:outY-outH/2,width:30,height:outH,rx:5,fill:st.color,opacity:0});
+  svg.appendChild(outRect);
+  const outLabel = txt(outX+92, outY, 'one compact row vector', 9, 'rgba(160,160,190,0)', 'start');
+  svg.appendChild(outLabel);
+
+  const caption = st.id === 'row2'
+    ? 'In the code: output_full = False. Only the CLS summary survives this pass.'
+    : 'Only the CLS summary survives. One vector now stands in for the whole row.';
+  svg.appendChild(vizCaptionEl(caption, st.color));
+
+  // animation: feature tokens drift into the CLS token and fade; then the
+  // CLS content drops down and grows into the compact row vector. Loops.
+  const cycle = 4.0;
+  vizAnimate(tabKey, (t) => {
+    const p = (t % cycle) / cycle;
+    // phase 1 (0 → 0.55): features slide toward CLS and fade out
+    const p1 = Math.min(1, p / 0.55);
+    const ease1 = p1*p1*(3-2*p1);
+    featEls.forEach(fe => {
+      const dx = (xs[0] - fe.x) * ease1;
+      fe.rect.setAttribute('transform', `translate(${dx},0)`);
+      fe.label.setAttribute('transform', `translate(${dx},0)`);
+      fe.rect.setAttribute('opacity', 0.9*(1-ease1));
+      fe.label.setAttribute('opacity', 1-ease1);
+    });
+    // phase 2 (0.55 → 0.9): output vector fades/grows in below
+    const p2 = Math.max(0, Math.min(1, (p-0.55)/0.35));
+    outRect.setAttribute('opacity', 0.65*p2);
+    outRect.setAttribute('height', Math.max(4, outH*p2));
+    outRect.setAttribute('y', outY - (outH*p2)/2);
+    outLabel.setAttribute('fill', `rgba(160,160,190,${0.65*p2})`);
+  });
+}
+
+function vizICL(svg, st, tabKey) {
+  svg.appendChild(vizTitleEl('ICL: every row vector attends only to the training rows'));
+  const n = 4, barW = 30, gap = 76;
+  const x0 = 450-((n*barW+(n-1)*gap)/2), yBase = 138, barH = 56;
+  const xs = []; for (let i=0;i<n;i++) xs.push(x0+i*(barW+gap));
+  const topY = yBase - barH;
+
+  // cache vault around the training bars (only when this model caches)
+  if (st.cached) {
+    svg.appendChild(svgEl('rect',{x:xs[0]-16,y:topY-32,width:(xs[2]+barW)-xs[0]+32,height:barH+44,rx:8,
+      fill:'rgba(255,255,255,0.015)', stroke:st.color,'stroke-width':1,'stroke-dasharray':'5 4','stroke-opacity':0.5}));
+    svg.appendChild(txt(xs[0]-8, topY-40, '⛁ cache, computed once, reused for every new prediction', 8.5, st.color, 'start'));
+  }
+
+  // bars: these are the compact row vectors produced by the compression stage
+  VDATA.rows.forEach((r,i) => {
+    const isQ = r.query;
+    if (isQ) {
+      svg.appendChild(svgEl('rect',{x:xs[i],y:topY,width:barW,height:barH,rx:4,
+        fill:'rgba(232,96,76,0.06)', stroke:'var(--coral)','stroke-width':1,'stroke-dasharray':'3 3'}));
+    } else {
+      svg.appendChild(svgEl('rect',{x:xs[i],y:topY,width:barW,height:barH,rx:4,fill:st.color,opacity:0.5}));
+    }
+    svg.appendChild(txt(xs[i]+barW/2, yBase+14, r.label, 8.5, isQ?'var(--coral)':'rgba(160,160,190,0.6)', 'middle'));
+    svg.appendChild(txt(xs[i]+barW/2, yBase+26, isQ?'y = ?':`y = ${r.y}`, 8, isQ?'var(--coral)':'rgba(160,160,190,0.45)', 'middle'));
+  });
+  svg.appendChild(txt(xs[0]-24, topY+barH/2, 'row vectors →', 8.5, 'rgba(160,160,190,0.5)', 'end'));
+
+  // static faint train↔train arcs
+  const arcs = [];
+  for (let i=0;i<n-2;i++) for (let j=i+1;j<n-1;j++) {
+    const x1=xs[i]+barW/2, x2=xs[j]+barW/2, midY=topY-16-(j-i)*4;
+    const arc = svgEl('path',{d:`M${x1} ${topY} Q ${(x1+x2)/2} ${midY} ${x2} ${topY}`,
+      fill:'none', stroke:st.color, 'stroke-width':0.9, opacity:0.2});
+    svg.appendChild(arc); arcs.push(arc);
+  }
+  // static faint train→query lines
+  const qx = xs[n-1]+barW/2, qy = topY+barH*0.4;
+  const qlines = [];
+  for (let i=0;i<n-1;i++) {
+    const ln = mkLine(xs[i]+barW, topY+barH*0.4, xs[n-1], qy, 'var(--coral)', 0.18, 1);
+    svg.appendChild(ln); qlines.push({el: ln, sx: xs[i]+barW, sy: topY+barH*0.4});
+  }
+
+  // travelling pulse dots: information flowing from each train vector into
+  // the query vector — this is what "attending" looks like.
+  const pulses = qlines.map(() => {
+    const c = svgEl('circle',{cx:0,cy:0,r:3,fill:'var(--coral)',opacity:0});
+    svg.appendChild(c); return c;
+  });
+
+  svg.appendChild(vizCaptionEl(st.cached
+    ? 'Train vectors are processed once and stored; each new query only pulls from the stored versions.'
+    : 'No cache here: all of these vectors, training rows included, are recomputed on every prediction.', st.color));
+
+  const cycle = 2.6;
+  vizAnimate(tabKey, (t) => {
+    const p = (t % cycle) / cycle;
+    // arcs breathe
+    arcs.forEach((a,k) => a.setAttribute('opacity', 0.15 + 0.2*Math.abs(Math.sin(t*2 + k))));
+    // pulses travel train → query, staggered
+    pulses.forEach((c, i) => {
+      const lp = (p + i*0.18) % 1;
+      const {sx, sy} = qlines[i];
+      c.setAttribute('cx', sx + (qx - sx)*lp);
+      c.setAttribute('cy', sy + (qy - sy)*lp);
+      c.setAttribute('opacity', lp < 0.06 || lp > 0.94 ? 0 : 0.85);
+    });
+  });
+}
+
+function vizDecode(svg, st, tabKey) {
+  svg.appendChild(vizTitleEl('Decode: the query vector becomes an actual prediction'));
+
+  // 1) query row vector: a stack of small numeric cells (a literal vector)
+  const vecX = 140, vecY0 = 56, cellH = 14, vecVals = [0.8, -0.3, 1.2, 0.1, -0.9, 0.5, 0.2, -0.6];
+  vecVals.forEach((v,i) => {
+    const op = 0.25 + Math.abs(v)*0.45;
+    svg.appendChild(svgEl('rect',{x:vecX-24,y:vecY0+i*cellH,width:48,height:cellH-2,rx:2,fill:st.color,opacity:op}));
+    svg.appendChild(txt(vecX, vecY0+i*cellH+cellH/2-1, v.toFixed(1), 7.5, 'rgba(255,255,255,0.75)', 'middle'));
+  });
+  svg.appendChild(txt(vecX, vecY0+vecVals.length*cellH+14, 'query row vector', 8.5, 'rgba(160,160,190,0.6)', 'middle'));
+  svg.appendChild(txt(vecX, vecY0+vecVals.length*cellH+25, '(d numbers)', 7.5, 'rgba(160,160,190,0.4)', 'middle'));
+
+  // 2) linear layer box
+  const linX = 300, linY = 84, linW = 120, linH = 62;
+  svg.appendChild(svgEl('rect',{x:linX,y:linY,width:linW,height:linH,rx:6,fill:'rgba(255,255,255,0.02)',stroke:st.color,'stroke-width':1}));
+  svg.appendChild(txt(linX+linW/2, linY+18, 'linear layer', 10, st.color, 'middle', 'DM Sans', '500'));
+  svg.appendChild(txt(linX+linW/2, linY+34, 'score = W·v + b', 8.5, 'rgba(200,200,220,0.6)', 'middle'));
+  svg.appendChild(txt(linX+linW/2, linY+48, 'one score per class', 7.5, 'rgba(160,160,190,0.45)', 'middle'));
+  svg.appendChild(mkArrow(vecX+30, vecY0+vecVals.length*cellH/2, linX-6, linY+linH/2, st.color, 0.5));
+
+  // 3) softmax — label stacked clear of the bars, arrow beneath it
+  const arrowY = linY+linH/2, sfMid = linX+linW+52;
+  svg.appendChild(txt(sfMid, arrowY-20, 'softmax', 9, 'rgba(200,200,220,0.6)', 'middle'));
+  svg.appendChild(txt(sfMid, arrowY+18, 'scores → %', 7.5, 'rgba(160,160,190,0.45)', 'middle'));
+  svg.appendChild(mkArrow(linX+linW+6, arrowY, linX+linW+98, arrowY, st.color, 0.5));
+
+  // 4) class probability bars (animated: grow to their percentages)
+  const classes = [['✓', 0.72, 'var(--green)'], ['✗', 0.28, 'var(--coral)']];
+  const bx0 = linX+linW+130, byTop = linY+2, bH = 22, bGap = 14, bMax = 170;
+  const barEls = classes.map(([lbl,p,color],i) => {
+    const by = byTop + i*(bH+bGap);
+    const bar = svgEl('rect',{x:bx0,y:by,width:0,height:bH,rx:3,fill:color,opacity:0.6});
+    svg.appendChild(bar);
+    svg.appendChild(txt(bx0-12, by+bH/2, lbl, 11, color, 'end'));
+    const pct = txt(bx0+8, by+bH/2, '', 9, 'rgba(255,255,255,0.85)', 'start');
+    svg.appendChild(pct);
+    return {bar, pct, p, by};
+  });
+  svg.appendChild(txt(bx0+bMax/2, byTop+2*(bH+bGap)+12, 'prediction: ✓ (72%)', 9, 'var(--green)', 'middle'));
+
+  svg.appendChild(vizCaptionEl('The vector\'s d numbers are weighted and summed into a score per class; softmax rescales scores into percentages.'));
+
+  // animation: bars repeatedly grow to their final percentages
+  const cycle = 3.2;
+  vizAnimate(tabKey, (t) => {
+    const p = Math.min(1, ((t % cycle) / cycle) / 0.5); // grow in first half, hold second half
+    const ease = p*p*(3-2*p);
+    barEls.forEach(({bar, pct, p: prob}) => {
+      const w = bMax * prob * ease;
+      bar.setAttribute('width', w);
+      pct.setAttribute('x', bx0 + w + 8);
+      pct.textContent = `${Math.round(prob*100*ease)}%`;
+      pct.setAttribute('fill', `rgba(200,200,220,${0.3+0.5*ease})`);
+    });
+  });
+}
+
+function vizDecodeManyClass(svg, st, tabKey) {
+  svg.appendChild(vizTitleEl('Many-class decoder: the query\'s attention weights average the training labels'));
+  svg.appendChild(txt(450, 28, 'classification only. The regression variant skips this decoder', 8.5, 'var(--amber)', 'middle'));
+
+  const weights = [0.50, 0.10, 0.40];
+  const chipX0 = 150, chipGap = 130, y0 = 62;
+  const outX = 560, outY = 118;
+  const pulseInfo = [];
+
+  VDATA.rows.slice(0,3).forEach((r,i) => {
+    const cx = chipX0+i*chipGap;
+    const chipColor = r.y==='✓' ? 'var(--green)' : 'var(--coral)';
+    svg.appendChild(svgEl('rect',{x:cx-24,y:y0,width:48,height:26,rx:4,fill:chipColor,opacity:0.55}));
+    svg.appendChild(txt(cx, y0+13, r.y, 11, '#fff', 'middle'));
+    svg.appendChild(txt(cx, y0-10, `${r.label} label (one-hot)`, 8, 'rgba(160,160,190,0.55)', 'middle'));
+    svg.appendChild(txt(cx, y0+40, `attention w = ${weights[i].toFixed(2)}`, 8, 'rgba(160,160,190,0.55)', 'middle'));
+    const ln = mkLine(cx, y0+50, outX, outY, st.color, 0.15 + weights[i]*0.4, 0.8 + weights[i]*2);
+    svg.appendChild(ln);
+    pulseInfo.push({sx: cx, sy: y0+50, w: weights[i], color: chipColor});
+  });
+
+  // output p(y) box
+  svg.appendChild(svgEl('rect',{x:outX-20,y:outY-15,width:40,height:30,rx:4,fill:st.color,opacity:0.6}));
+  svg.appendChild(txt(outX, outY, 'p(y)', 10, '#fff', 'middle'));
+
+  // resulting class distribution bars (weighted sum of one-hots):
+  // ✓ gets w1+w3 = 0.90, ✗ gets w2 = 0.10
+  const dist = [['✓', 0.90, 'var(--green)'], ['✗', 0.10, 'var(--coral)']];
+  const bx0 = outX+70, bMax = 150;
+  const distEls = dist.map(([lbl,p,color],i) => {
+    const by = outY-18+i*24;
+    const bar = svgEl('rect',{x:bx0,y:by,width:0,height:16,rx:3,fill:color,opacity:0.6});
+    svg.appendChild(bar);
+    svg.appendChild(txt(bx0-8, by+8, lbl, 9, 'rgba(200,200,220,0.65)', 'end'));
+    const pct = txt(bx0+6, by+8, '', 8.5, 'rgba(220,220,240,0.8)', 'start');
+    svg.appendChild(pct);
+    return {bar, pct, p};
+  });
+
+  // pulses: weighted label mass flowing into p(y); larger weight = bigger dot
+  const pulses = pulseInfo.map(pi => {
+    const c = svgEl('circle',{cx:pi.sx,cy:pi.sy,r:2+pi.w*4,fill:pi.color,opacity:0});
+    svg.appendChild(c); return c;
+  });
+
+  svg.appendChild(vizCaptionEl('No fixed-size output head: probabilities are an attention-weighted average of the training labels. Any number of classes works.'));
+
+  const cycle = 3.0;
+  vizAnimate(tabKey, (t) => {
+    const p = (t % cycle) / cycle;
+    // phase 1 (0 → 0.55): pulses travel chip → p(y)
+    const p1 = Math.min(1, p/0.55);
+    pulses.forEach((c, i) => {
+      const {sx, sy} = pulseInfo[i];
+      const lp = Math.min(1, Math.max(0, p1 - i*0.06)/0.9);
+      c.setAttribute('cx', sx + (outX - sx)*lp);
+      c.setAttribute('cy', sy + (outY - sy)*lp);
+      c.setAttribute('opacity', (lp <= 0 || lp >= 1) ? 0 : 0.85);
+    });
+    // phase 2 (0.55 → 0.95): output distribution bars fill
+    const p2 = Math.max(0, Math.min(1, (p-0.55)/0.4));
+    const ease = p2*p2*(3-2*p2);
+    distEls.forEach(({bar, pct, p: prob}) => {
+      const w = bMax*prob*ease;
+      bar.setAttribute('width', w);
+      pct.setAttribute('x', bx0 + w + 6);
+      pct.textContent = ease > 0.05 ? `${Math.round(prob*100*ease)}%` : '';
+    });
+  });
+}
+
+function vizEnsemble(svg, st) {
+  svg.appendChild(vizTitleEl('Optional: E transformed views, weighted and calibrated'));
+  const n = 4, x0 = 130, gap = 90, y0 = 60;
+  for (let i=0;i<n;i++) {
+    const x = x0+i*gap;
+    for (let r=0;r<2;r++) for (let c=0;c<2;c++) {
+      svg.appendChild(svgEl('rect',{x:x+c*16,y:y0+r*16,width:14,height:14,rx:2,fill:st.color,opacity:0.25+((i*13+r*7+c*5)%40)/100}));
+    }
+    svg.appendChild(txt(x+15, y0-12, `view ${i+1}`, 8, 'rgba(160,160,190,0.5)', 'middle'));
+    svg.appendChild(mkArrow(x+15, y0+40, 470, 128, st.color, 0.3));
+  }
+  svg.appendChild(txt(450, 22, '… ×E views total (crosses · SVD · shuffles · shifts)', 9.5, 'rgba(160,160,190,0.55)', 'middle'));
+  const outX = 490, outY = 128;
+  svg.appendChild(svgEl('rect',{x:outX-16,y:outY-16,width:32,height:32,rx:5,fill:st.color,opacity:0.6}));
+  svg.appendChild(txt(outX, outY, 'Σ', 14, '#fff', 'middle'));
+  svg.appendChild(txt(outX+96, outY-10, 'NNLS weights', 9, 'rgba(160,160,190,0.55)', 'middle'));
+  svg.appendChild(txt(outX+96, outY+8, '+ calibration', 9, 'rgba(160,160,190,0.55)', 'middle'));
+  svg.appendChild(vizCaptionEl('Runs the entire pipeline above E×(1 + k out-of-fold splits) times.', st.color));
+}
+
+const DATAVIZ = {
+  raw: vizRaw, embed: vizEmbed, induced: vizInduced,
+  row_full: vizRowFull, row_compress: vizRowCompress, icl: vizICL,
+  decode: vizDecode, decode_manyclass: vizDecodeManyClass, ensemble: vizEnsemble,
+};
+
+function renderDataViz(tabKey, idx) {
+  const state = pipeState[tabKey];
+  if (state && state.vizRaf) { cancelAnimationFrame(state.vizRaf); state.vizRaf = null; }
+  const st = PIPELINES[tabKey].stages[idx];
+  const svg = document.getElementById(`dataviz-svg-${tabKey}`);
+  svg.innerHTML = '';
+  const kind = st.viz || st.icon;
+  (DATAVIZ[kind] || vizRaw)(svg, st, tabKey);
+}
+
+/* ═══════════════════════════════════════════════ */
+/* RENDER + INTERACTION                            */
+/* ═══════════════════════════════════════════════ */
+const pipeState = {}; // per-tab: {stageEls, centers, idx, timer, playing}
+
+function buildLegend(tabKey) {
+  const el = document.getElementById(`legend-${tabKey}`);
+  el.innerHTML = '';
+  PIPELINES[tabKey].legend.forEach(item => {
+    const span = document.createElement('span');
+    const dot = document.createElement('span');
+    dot.className = 'legend-dot';
+    dot.style.background = item.c;
+    span.appendChild(dot);
+    span.appendChild(document.createTextNode(item.l));
+    el.appendChild(span);
+  });
+}
+
+function wrapText(str, maxWidthPx, fontSize, charWFactor, maxLines) {
+  const charW = fontSize * charWFactor;
+  const maxChars = Math.max(4, Math.floor(maxWidthPx / charW));
+  const words = str.split(' ');
+  const lines = [];
+  let cur = '';
+  for (const w of words) {
+    const trial = cur ? cur + ' ' + w : w;
+    if (trial.length > maxChars && cur) { lines.push(cur); cur = w; }
+    else cur = trial;
+  }
+  if (cur) lines.push(cur);
+  if (lines.length > maxLines) {
+    const kept = lines.slice(0, maxLines);
+    let last = kept[maxLines - 1];
+    if (last.length > maxChars - 1) last = last.slice(0, maxChars - 1);
+    kept[maxLines - 1] = last.replace(/\s*$/, '') + '…';
+    return kept;
+  }
+  return lines;
+}
+
+function renderPipeline(tabKey) {
+  const spec = PIPELINES[tabKey];
+  const svg = document.getElementById(`pipe-svg-${tabKey}`);
+  svg.innerHTML = '';
+
+  const defs = svgEl('defs',{});
+  const mk = svgEl('marker',{id:`arrow-${tabKey}`,viewBox:'0 0 10 10',refX:'8',refY:'5',markerWidth:'5',markerHeight:'5',orient:'auto-start-reverse'});
+  mk.appendChild(svgEl('path',{d:'M2 1L8 5L2 9',fill:'none',stroke:'rgba(120,118,150,0.5)','stroke-width':'1.4','stroke-linecap':'round','stroke-linejoin':'round'}));
+  defs.appendChild(mk);
+  svg.appendChild(defs);
+
+  const n = spec.stages.length;
+  // Fixed, generous box size regardless of stage count — the diagram scrolls
+  // horizontally instead of squeezing boxes until text no longer fits.
+  const boxW = 138, gap = 18, marginL = 24, marginR = 24;
+  const boxY = 74, boxH = 156;
+  const totalW = marginL + marginR + n*boxW + (n-1)*gap;
+  const totalH = boxY + boxH + 42;
+
+  svg.setAttribute('viewBox', `0 0 ${totalW} ${totalH}`);
+  svg.setAttribute('width', totalW);
+  svg.setAttribute('height', totalH);
+
+  const innerPad = 12; // horizontal text padding inside each box
+  const boxes = [];
+
+  const centers = [];
+  spec.stages.forEach((st, i) => {
+    const x = marginL + i*(boxW+gap);
+    const cx = x + boxW/2;
+    centers.push(cx);
+    boxes.push({ x, y: boxY, w: boxW, h: boxH });
+
+    const grp = svgEl('g',{class:'stage-block', id:`stage-${tabKey}-${i}`});
+
+    // arrow from previous
+    if (i > 0) {
+      const prevX = marginL + (i-1)*(boxW+gap) + boxW;
+      svg.appendChild(svgEl('line',{x1:prevX+1,y1:boxY+boxH/2,x2:x-1,y2:boxY+boxH/2,
+        stroke:'rgba(120,118,150,0.45)','stroke-width':'1.3','marker-end':`url(#arrow-${tabKey})`}));
+    }
+
+    // badge pill — sized to its own text, never to the box, and allowed to
+    // sit slightly wider than the box without touching neighbors (gap is 18px)
+    if (st.badge) {
+      const badgeFont = 7.6;
+      const bw = Math.min(boxW + gap - 6, badgeFont*0.62*st.badge.length + 18);
+      const bx = cx - bw/2;
+      grp.appendChild(svgEl('rect',{x:bx,y:boxY-20,width:bw,height:15,rx:7,
+        fill:'rgba(255,255,255,0.04)',stroke:st.color,'stroke-width':'0.8','stroke-opacity':'0.5'}));
+      grp.appendChild(txt(cx, boxY-12.5, st.badge, badgeFont, st.color, 'middle'));
+    }
+
+    // main rect
+    const rectAttrs = {x, y:boxY, width:boxW, height:boxH, rx:8,
+      fill:'rgba(255,255,255,0.02)', stroke:st.color, 'stroke-width':'1.2', class:'stage-rect'};
+    if (st.dashed) rectAttrs['stroke-dasharray'] = '4 3';
+    const rectEl = svgEl('rect', rectAttrs);
+    grp.appendChild(rectEl);
+
+    // icon
+    drawIcon(st.icon, cx, boxY+30, 42, st.color);
+
+    // label — DM Sans, up to 2 lines, real word-wrap against box width
+    const labelFont = 10.5;
+    const labelLines = wrapText(st.label, boxW-innerPad*2, labelFont, 0.56, 2);
+    const labelY0 = labelLines.length > 1 ? boxY+64 : boxY+70;
+    labelLines.forEach((ln, li) => {
+      grp.appendChild(txt(cx, labelY0 + li*12, ln, labelFont, '#e8e6f0', 'middle', 'DM Sans', '500'));
+    });
+
+    // sublabel — mono, up to 3 lines, real word-wrap against box width
+    const subFont = 7.3;
+    const subLines = wrapText(st.sub, boxW-innerPad*2, subFont, 0.62, 3);
+    const subY0 = boxY + 92;
+    subLines.forEach((ln, li) => {
+      grp.appendChild(txt(cx, subY0 + li*10, ln, subFont, 'rgba(200,200,220,0.55)', 'middle'));
+    });
+
+    // shape + cost — pinned to the bottom of the box, never colliding with sublabel
+    grp.appendChild(txt(cx, boxY+boxH-18, st.shape, 8.2, st.color, 'middle'));
+    grp.appendChild(txt(cx, boxY+boxH-7, st.cost, 7.2, 'rgba(160,160,190,0.5)', 'middle'));
+
+    grp.addEventListener('click', () => selectStage(tabKey, i));
+    svg.appendChild(grp);
+  });
+
+  // moving token dot (hidden until play/step used)
+  const dot = svgEl('circle',{cx:centers[0], cy:boxY+boxH+18, r:4, fill:'rgba(255,255,255,0.85)', id:`token-${tabKey}`, opacity:0});
+  svg.appendChild(dot);
+
+  pipeState[tabKey] = { centers, boxes, idx: -1, timer: null, playing: false,
+    boxYH: boxY+boxH+18, boxY, boxH, flowRaf: null, flowGrp: null, flowDefs: null, flow: null, vizRaf: null };
+}
+
+/* Draws the "water flow" outline for the active stage: a dashed marching-ants
+   trace that runs from the left-middle border in two directions at once — one
+   hugging the top-right corner, one hugging the bottom-right corner — both
+   flowing toward right-middle, following the box's own rounded corners.
+   Runs once per activation (3s), then holds as a solid highlighted border. */
+function playFlowAnimation(tabKey, idx, onComplete) {
+  const state = pipeState[tabKey];
+  const spec = PIPELINES[tabKey];
+  const st = spec.stages[idx];
+  const box = state.boxes[idx];
+  const svg = document.getElementById(`pipe-svg-${tabKey}`);
+
+  cancelFlow(tabKey);
+
+  const { x, y, w, h } = box;
+  const r = 8; // matches the stage-rect's rx
+  const leftMidY = y + h/2, rightMidY = y + h/2;
+
+  const topD = `M ${x} ${leftMidY} L ${x} ${y+r} A ${r} ${r} 0 0 1 ${x+r} ${y} `
+             + `L ${x+w-r} ${y} A ${r} ${r} 0 0 1 ${x+w} ${y+r} L ${x+w} ${rightMidY}`;
+  const botD = `M ${x} ${leftMidY} L ${x} ${y+h-r} A ${r} ${r} 0 0 0 ${x+r} ${y+h} `
+             + `L ${x+w-r} ${y+h} A ${r} ${r} 0 0 0 ${x+w} ${y+h-r} L ${x+w} ${rightMidY}`;
+
+  const grp = svgEl('g', { class:'flow-anim' });
+  const topPath = svgEl('path', { d: topD, fill:'none', stroke: st.color, 'stroke-width':2.4, 'stroke-linecap':'round' });
+  const botPath = svgEl('path', { d: botD, fill:'none', stroke: st.color, 'stroke-width':2.4, 'stroke-linecap':'round' });
+  grp.appendChild(topPath);
+  grp.appendChild(botPath);
+  svg.appendChild(grp);
+
+  const topLen = topPath.getTotalLength();
+  const botLen = botPath.getTotalLength();
+  topPath.setAttribute('stroke-dasharray', `${topLen} ${topLen}`);
+  topPath.setAttribute('stroke-dashoffset', topLen);
+  botPath.setAttribute('stroke-dasharray', `${botLen} ${botLen}`);
+  botPath.setAttribute('stroke-dashoffset', botLen);
+
+  // Elapsed-time state lives here so the animation can be paused (RAF
+  // cancelled) and resumed (RAF restarted) without losing its position.
+  state.flow = { grp, topPath, botPath, topLen, botLen, dur: 5500, elapsed: 0, lastTs: null, idx, onComplete };
+  resumeFlow(tabKey);
+}
+
+function resumeFlow(tabKey) {
+  const state = pipeState[tabKey];
+  const f = state.flow;
+  if (!f || state.flowRaf) return;
+  f.lastTs = null;
+  function tick(now) {
+    if (f.lastTs === null) f.lastTs = now;
+    f.elapsed += now - f.lastTs;
+    f.lastTs = now;
+    const p = Math.min(1, f.elapsed / f.dur);
+    f.topPath.setAttribute('stroke-dashoffset', f.topLen * (1 - p));
+    f.botPath.setAttribute('stroke-dashoffset', f.botLen * (1 - p));
+    if (p < 1) {
+      state.flowRaf = requestAnimationFrame(tick);
+    } else {
+      f.grp.remove();
+      const rectEl = document.querySelector(`#stage-${tabKey}-${f.idx} .stage-rect`);
+      if (rectEl) rectEl.setAttribute('stroke-width', '2.6');
+      state.flowRaf = null;
+      state.flow = null;
+      if (f.onComplete) f.onComplete();
+    }
+  }
+  state.flowRaf = requestAnimationFrame(tick);
+}
+
+function pauseFlow(tabKey) {
+  const state = pipeState[tabKey];
+  if (state.flowRaf) { cancelAnimationFrame(state.flowRaf); state.flowRaf = null; }
+  if (state.flow) state.flow.lastTs = null;
+}
+
+function cancelFlow(tabKey) {
+  const state = pipeState[tabKey];
+  if (state.flowRaf) { cancelAnimationFrame(state.flowRaf); state.flowRaf = null; }
+  if (state.flow) { state.flow.grp.remove(); state.flow = null; }
+  if (state.flowGrp) { state.flowGrp.remove(); state.flowGrp = null; }
+  if (state.flowDefs) { state.flowDefs.remove(); state.flowDefs = null; }
+  // NOTE: deliberately does NOT touch state.vizRaf — the data-preview
+  // animation has its own lifecycle (renderDataViz / cancelViz).
+}
+
+function cancelViz(tabKey) {
+  const state = pipeState[tabKey];
+  if (state.vizRaf) { cancelAnimationFrame(state.vizRaf); state.vizRaf = null; }
+}
+
+function selectStage(tabKey, idx) {
+  const spec = PIPELINES[tabKey];
+  const st = spec.stages[idx];
+  const state = pipeState[tabKey];
+
+  // cancel any in-progress flow animation and reset all borders to normal
+  cancelFlow(tabKey);
+  spec.stages.forEach((_, i) => {
+    const rectEl = document.querySelector(`#stage-${tabKey}-${i} .stage-rect`);
+    if (rectEl) rectEl.setAttribute('stroke-width', '1.2');
+  });
+
+  state.idx = idx;
+
+  // detail panel
+  document.getElementById(`detail-${tabKey}`).innerHTML =
+    `<span class="stage-name">${st.label}.</span> ${st.detail}`;
+
+  // readout bar
+  document.getElementById(`readout-${tabKey}`).innerHTML =
+    `<span class="k">shape</span> <span class="v">${st.shape}</span> &nbsp;·&nbsp; <span class="k">cost</span> <span class="v">${st.cost}</span>`;
+
+  // counter
+  document.getElementById(`counter-${tabKey}`).textContent = `Stage ${idx+1} / ${spec.stages.length}`;
+
+  // data-preview illustration for this stage
+  renderDataViz(tabKey, idx);
+
+  // move token dot
+  const dot = document.getElementById(`token-${tabKey}`);
+  const targetX = state.centers[idx];
+  dot.setAttribute('opacity','1');
+  const startX = parseFloat(dot.getAttribute('cx')) || targetX;
+  const dur = 320;
+  const t0 = performance.now();
+  function tween(now) {
+    const p = Math.min(1, (now-t0)/dur);
+    const ease = p<0.5 ? 2*p*p : 1-Math.pow(-2*p+2,2)/2;
+    dot.setAttribute('cx', startX + (targetX-startX)*ease);
+    if (p < 1) requestAnimationFrame(tween);
+  }
+  requestAnimationFrame(tween);
+
+  // play the flow trace for this stage; in Play mode, its completion is
+  // what triggers advancing to the next stage
+  playFlowAnimation(tabKey, idx, () => {
+    if (state.playing) {
+      const n = spec.stages.length;
+      const next = (state.idx + 1) % n;
+      selectStage(tabKey, next);
+    }
+  });
+}
+
+function pipeStep(tabKey) {
+  pipeState[tabKey].playing = false;
+  document.getElementById(`play-btn-${tabKey}`).textContent = '▶ Play';
+  const n = PIPELINES[tabKey].stages.length;
+  const next = (pipeState[tabKey].idx + 1) % n;
+  selectStage(tabKey, next);
+}
+
+function pipePlay(tabKey) {
+  const state = pipeState[tabKey];
+  if (state.playing) {
+    state.playing = false;
+    pauseFlow(tabKey);  // freeze the outline flow where it is
+    document.getElementById(`play-btn-${tabKey}`).textContent = '▶ Play';
+    return;
+  }
+  state.playing = true;
+  document.getElementById(`play-btn-${tabKey}`).textContent = '⏸ Pause';
+  if (state.flow) {
+    resumeFlow(tabKey); // continue a paused flow from where it stopped
+  } else {
+    const n = PIPELINES[tabKey].stages.length;
+    selectStage(tabKey, (state.idx + 1) % n);
+  }
+}
+
+function pipeReset(tabKey) {
+  const state = pipeState[tabKey];
+  state.playing = false;
+  cancelFlow(tabKey);
+  cancelViz(tabKey);
+  document.getElementById(`play-btn-${tabKey}`).textContent = '▶ Play';
+  state.idx = -1;
+  PIPELINES[tabKey].stages.forEach((_, i) => {
+    const rectEl = document.querySelector(`#stage-${tabKey}-${i} .stage-rect`);
+    if (rectEl) rectEl.setAttribute('stroke-width','1.2');
+  });
+  document.getElementById(`token-${tabKey}`).setAttribute('opacity','0');
+  document.getElementById(`detail-${tabKey}`).textContent = 'Click any stage above to see what happens to the data there.';
+  document.getElementById(`readout-${tabKey}`).textContent = 'Click a stage below, or press Play to step through.';
+  document.getElementById(`counter-${tabKey}`).textContent = '';
+  const dvSvg = document.getElementById(`dataviz-svg-${tabKey}`);
+  dvSvg.innerHTML = '';
+  dvSvg.appendChild(txt(450, 120, 'Click a stage, or press Play, to see the sample table move through it.', 11, 'rgba(160,160,190,0.5)', 'middle'));
+}
+
+/* ═══════════════════════════════════════════════ */
+/* TAB SWITCHING                                   */
+/* ═══════════════════════════════════════════════ */
+const TAB_KEYS = ['ticl','tpfn3','tabfm'];
+let initialized = {};
+
+function showTab(key) {
+  TAB_KEYS.forEach(k => {
+    document.getElementById(`panel-${k}`).classList.toggle('active', k===key);
+  });
+  document.querySelectorAll('.nav-btn').forEach((b,i) => b.classList.toggle('active', TAB_KEYS[i]===key));
+  if (!initialized[key]) {
+    initialized[key] = true;
+    buildLegend(key);
+    renderPipeline(key);
+    const dvSvg = document.getElementById(`dataviz-svg-${key}`);
+    dvSvg.appendChild(txt(450, 120, 'Click a stage, or press Play, to see the sample table move through it.', 11, 'rgba(160,160,190,0.5)', 'middle'));
+  }
+}
+
+// init first tab
+showTab('ticl');
+</script>
+
+</body>
+</html>
